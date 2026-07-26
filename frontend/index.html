@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cast Shadows</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <aside id="panel">
+      <h1>Cast Shadows</h1>
+      <p class="subtitle">Extruded 2D scene → 3D cast shadows (ortho top)</p>
+
+      <details class="panel-section" open>
+        <summary>Scene</summary>
+        <div class="section-body">
+          <fieldset class="source-choice">
+            <legend>Source</legend>
+            <label class="check">
+              <input type="radio" name="scene_source" id="source_grid" value="grid" checked />
+              Grid
+            </label>
+            <label class="check">
+              <input type="radio" name="scene_source" id="source_svg" value="svg" />
+              Imported SVG
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Canvas</legend>
+            <label>Width <input type="number" id="canvas_width" value="800" min="100" /></label>
+            <label>Height <input type="number" id="canvas_height" value="600" min="100" /></label>
+          </fieldset>
+
+          <div id="grid_scene_controls">
+            <fieldset>
+              <legend>Grid</legend>
+              <label>Cols <input type="number" id="cols" value="4" min="1" max="40" /></label>
+              <label>Rows <input type="number" id="rows" value="3" min="1" max="40" /></label>
+              <label>
+                Cell scale %
+                <input type="number" id="cell_scale_pct" value="30" min="5" max="100" step="1" />
+              </label>
+              <label>Size jitter <input type="number" id="size_jitter" value="0.25" min="0" max="1" step="0.05" /></label>
+              <label>Seed <input type="number" id="shape_seed" value="42" /></label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Shapes</legend>
+              <label class="check"><input type="checkbox" id="type_rect" checked /> Rect</label>
+              <label class="check"><input type="checkbox" id="type_circle" checked /> Circle</label>
+              <label class="check"><input type="checkbox" id="type_triangle" checked /> Triangle</label>
+              <label>
+                Rect aspect (W/H)
+                <input type="number" id="rect_aspect" value="1" min="0.1" max="10" step="0.05" />
+              </label>
+              <label>
+                Rotation
+                <select id="rotation_mode">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="random">Random</option>
+                  <option value="radial_center">Radial vs canvas center</option>
+                  <option value="radial_light">Radial vs light (XY)</option>
+                </select>
+              </label>
+              <label id="rotation_deg_label">
+                Fixed angle °
+                <input type="number" id="rotation_deg" value="0" step="1" />
+              </label>
+              <label>Circle segments <input type="number" id="circle_segments" value="24" min="8" max="64" /></label>
+            </fieldset>
+          </div>
+
+          <div id="svg_scene_controls" hidden>
+            <fieldset>
+              <legend>Import</legend>
+              <p id="import_status" class="hint">No SVG loaded.</p>
+              <button id="load_svg_btn" type="button">Load SVG…</button>
+              <button id="clear_svg_btn" type="button">Clear imported SVG</button>
+              <input type="file" id="svg_file_input" accept=".svg,image/svg+xml" hidden />
+              <p class="hint">Footprints are extruded; canvas size adapts to the file.</p>
+            </fieldset>
+          </div>
+        </div>
+      </details>
+
+      <details class="panel-section" open>
+        <summary>Extrusion</summary>
+        <div class="section-body">
+          <fieldset>
+            <legend>Height (Z)</legend>
+            <label>
+              Default height
+              <input type="number" id="default_height" value="40" min="1" step="1" />
+            </label>
+            <label>
+              Height jitter
+              <input type="number" id="height_jitter" value="0.25" min="0" max="1" step="0.05" />
+            </label>
+            <p class="hint">2D footprints become vertical prisms on z = 0.</p>
+          </fieldset>
+        </div>
+      </details>
+
+      <details class="panel-section" open>
+        <summary>Light</summary>
+        <div class="section-body">
+          <fieldset>
+            <legend>Point light (3D)</legend>
+            <label>X <input type="number" id="light_x" value="80" step="1" /></label>
+            <label>Y <input type="number" id="light_y" value="80" step="1" /></label>
+            <label>Z <input type="number" id="light_z" value="200" min="1" step="1" /></label>
+            <p class="hint">Click canvas to set X/Y. Z is height above the ground plane.</p>
+          </fieldset>
+        </div>
+      </details>
+
+      <details class="panel-section" open>
+        <summary>Camera</summary>
+        <div class="section-body">
+          <fieldset>
+            <legend>View</legend>
+            <label>
+              Mode
+              <select id="camera_mode">
+                <option value="ortho_top" selected>Orthographic top</option>
+              </select>
+            </label>
+            <p class="hint">v1 draws the ground-plane cast in XY. Perspective can come later.</p>
+          </fieldset>
+        </div>
+      </details>
+
+      <details class="panel-section" open>
+        <summary>Display</summary>
+        <div class="section-body">
+          <fieldset>
+            <legend>Colors</legend>
+            <label>Ground <input type="color" id="ground_color" value="#1a1a1a" /></label>
+            <label>Shapes <input type="color" id="shape_color" value="#c8c8c8" /></label>
+            <label>Shadows <input type="color" id="shadow_color" value="#000000" /></label>
+          </fieldset>
+        </div>
+      </details>
+
+      <div class="panel-actions">
+        <button id="render_btn" type="button">Generate / Render</button>
+        <button id="export_svg_btn" type="button">Export SVG</button>
+        <p id="status">Ready.</p>
+      </div>
+    </aside>
+
+    <main id="viewport">
+      <canvas id="scene" width="800" height="600"></canvas>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

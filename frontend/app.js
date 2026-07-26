@@ -6,6 +6,7 @@
   const svgFileInput = document.getElementById("svg_file_input");
 
   let lastResult = null;
+  let renderTimer = null;
   /** @type {{ width: number, height: number, shapes: any[], filename: string } | null} */
   let importedSvg = null;
 
@@ -23,8 +24,7 @@
   }
 
   function syncSceneSourceUI() {
-    const source = getSceneSource();
-    const isSvg = source === "svg";
+    const isSvg = getSceneSource() === "svg";
     document.getElementById("grid_scene_controls").hidden = isSvg;
     document.getElementById("svg_scene_controls").hidden = !isSvg;
     if (isSvg) {
@@ -79,7 +79,21 @@
     return params;
   }
 
-  function drawPolygon(poly, fillStyle, strokeStyle) {
+  function hexToRgb(hex) {
+    const h = hex.replace("#", "");
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+    };
+  }
+
+  function colorWithAlpha(hex, alpha) {
+    const { r, g, b } = hexToRgb(hex);
+    return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+  }
+
+  function drawPolygon(poly, fillStyle, strokeStyle, lineWidth = 1) {
     if (!poly || poly.length < 2) return;
     ctx.beginPath();
     ctx.moveTo(poly[0][0], poly[0][1]);
@@ -93,7 +107,7 @@
     }
     if (strokeStyle) {
       ctx.strokeStyle = strokeStyle;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = lineWidth;
       ctx.stroke();
     }
   }
@@ -105,16 +119,16 @@
     ctx.fillStyle = "#ffe566";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(x - 12, y);
-    ctx.lineTo(x + 12, y);
-    ctx.moveTo(x, y - 12);
-    ctx.lineTo(x, y + 12);
+    ctx.moveTo(x - 14, y);
+    ctx.lineTo(x + 14, y);
+    ctx.moveTo(x, y - 14);
+    ctx.lineTo(x, y + 14);
     ctx.stroke();
     ctx.font = "11px system-ui, sans-serif";
-    ctx.fillText(`L z=${Math.round(z)}`, x + 10, y - 10);
+    ctx.fillText(`L  z=${Math.round(z)}`, x + 12, y - 12);
     ctx.restore();
   }
 
@@ -122,6 +136,10 @@
     const groundColor = document.getElementById("ground_color").value;
     const shapeColor = document.getElementById("shape_color").value;
     const shadowColor = document.getElementById("shadow_color").value;
+    const shadowOpacity = num("shadow_opacity") / 100;
+    const showProjected = document.getElementById("show_projected_top").checked;
+    const showHeights = document.getElementById("show_height_labels").checked;
+    const showRays = document.getElementById("show_light_rays").checked;
     const { scene, cast_shadows } = result;
 
     canvas.width = scene.width;
@@ -130,16 +148,54 @@
     ctx.fillStyle = groundColor;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Shadows under shapes (ground plane, ortho top)
+    const shadowFill = colorWithAlpha(shadowColor, shadowOpacity);
     for (const shadow of cast_shadows || []) {
-      drawPolygon(shadow.polygon, shadowColor, null);
+      drawPolygon(shadow.polygon, shadowFill, null);
+    }
+
+    if (showProjected) {
+      for (const shadow of cast_shadows || []) {
+        if (shadow.projected_top && shadow.projected_top.length >= 3) {
+          drawPolygon(shadow.projected_top, null, "rgba(255,180,80,0.85)", 1);
+        }
+      }
+    }
+
+    if (showRays) {
+      const light = scene.light;
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,229,102,0.35)";
+      ctx.lineWidth = 1;
+      for (const shadow of cast_shadows || []) {
+        const tip = shadow.projected_top || [];
+        for (const [x, y] of tip) {
+          ctx.beginPath();
+          ctx.moveTo(light.x, light.y);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
 
     for (const shape of scene.shapes) {
       drawPolygon(shape.polygon, shapeColor, "#555555");
     }
     for (const shape of scene.shapes) {
-      drawPolygon(shape.polygon, null, "#777777");
+      drawPolygon(shape.polygon, null, "#888888");
+    }
+
+    if (showHeights) {
+      ctx.save();
+      ctx.fillStyle = "#111111";
+      ctx.font = "10px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const shape of scene.shapes) {
+        const [cx, cy] = shape.center;
+        ctx.fillText(`h=${Math.round(shape.height)}`, cx, cy);
+      }
+      ctx.restore();
     }
 
     drawLight(scene.light);
@@ -162,6 +218,9 @@
     const groundColor = document.getElementById("ground_color").value;
     const shapeColor = document.getElementById("shape_color").value;
     const shadowColor = document.getElementById("shadow_color").value;
+    const shadowOpacity = num("shadow_opacity") / 100;
+    const showProjected = document.getElementById("show_projected_top").checked;
+    const showRays = document.getElementById("show_light_rays").checked;
     const { scene, cast_shadows } = result;
     const w = scene.width;
     const h = scene.height;
@@ -174,20 +233,47 @@
     );
 
     parts.push(
-      `  <g id="background">`,
+      `  <g id="background" data-layer="background">`,
       `    <rect id="ground-plane" x="0" y="0" width="${w}" height="${h}" fill="${escapeXml(groundColor)}" data-z="0" />`,
       `  </g>`
     );
 
     parts.push(
-      `  <g id="cast-shadows" data-layer="cast-shadows" data-light-x="${light.x}" data-light-y="${light.y}" data-light-z="${light.z}">`
+      `  <g id="cast-shadows" data-layer="cast-shadows" data-light-x="${light.x}" data-light-y="${light.y}" data-light-z="${light.z}" fill="${escapeXml(shadowColor)}" fill-opacity="${shadowOpacity}">`
     );
-    (cast_shadows || []).forEach((shadow, i) => {
+    for (const shadow of cast_shadows || []) {
       parts.push(
-        `    <polygon id="cast-shadow-${escapeXml(shadow.shape_id)}" class="cast-shadow" points="${pointsAttr(shadow.polygon)}" fill="${escapeXml(shadowColor)}" stroke="none" data-shape-id="${escapeXml(shadow.shape_id)}" />`
+        `    <polygon id="cast-shadow-${escapeXml(shadow.shape_id)}" class="cast-shadow" points="${pointsAttr(shadow.polygon)}" stroke="none" data-shape-id="${escapeXml(shadow.shape_id)}" />`
       );
-    });
+    }
     parts.push(`  </g>`);
+
+    if (showProjected) {
+      parts.push(
+        `  <g id="projected-tops" data-layer="projected-tops" fill="none" stroke="#ffb450" stroke-width="1">`
+      );
+      for (const shadow of cast_shadows || []) {
+        if (!shadow.projected_top || shadow.projected_top.length < 3) continue;
+        parts.push(
+          `    <polygon class="projected-top" points="${pointsAttr(shadow.projected_top)}" data-shape-id="${escapeXml(shadow.shape_id)}" />`
+        );
+      }
+      parts.push(`  </g>`);
+    }
+
+    if (showRays) {
+      parts.push(
+        `  <g id="light-rays" data-layer="light-rays" stroke="#ffe566" stroke-opacity="0.35" stroke-width="1" fill="none">`
+      );
+      for (const shadow of cast_shadows || []) {
+        for (const [x, y] of shadow.projected_top || []) {
+          parts.push(
+            `    <line class="light-ray" x1="${light.x}" y1="${light.y}" x2="${x}" y2="${y}" data-shape-id="${escapeXml(shadow.shape_id)}" />`
+          );
+        }
+      }
+      parts.push(`  </g>`);
+    }
 
     parts.push(`  <g id="scene-shapes" data-layer="scene-shapes">`);
     for (const shape of scene.shapes) {
@@ -203,10 +289,10 @@
     parts.push(
       `  <g id="light-sources" data-layer="light-sources">`,
       `    <g id="light-source-1" data-x="${light.x}" data-y="${light.y}" data-z="${light.z}">`,
-      `      <circle class="light-disc" cx="${light.x}" cy="${light.y}" r="6" fill="#ffe566" stroke="#ffe566" />`,
-      `      <line x1="${light.x - 12}" y1="${light.y}" x2="${light.x + 12}" y2="${light.y}" stroke="#ffe566" stroke-width="1.5" />`,
-      `      <line x1="${light.x}" y1="${light.y - 12}" x2="${light.x}" y2="${light.y + 12}" stroke="#ffe566" stroke-width="1.5" />`,
-      `      <text x="${light.x + 10}" y="${light.y - 10}" fill="#ffe566" font-size="11" font-family="system-ui,sans-serif">L z=${Math.round(light.z)}</text>`,
+      `      <circle class="light-disc" cx="${light.x}" cy="${light.y}" r="7" fill="#ffe566" stroke="#ffe566" />`,
+      `      <line x1="${light.x - 14}" y1="${light.y}" x2="${light.x + 14}" y2="${light.y}" stroke="#ffe566" stroke-width="1.5" />`,
+      `      <line x1="${light.x}" y1="${light.y - 14}" x2="${light.x}" y2="${light.y + 14}" stroke="#ffe566" stroke-width="1.5" />`,
+      `      <text x="${light.x + 12}" y="${light.y - 12}" fill="#ffe566" font-size="11" font-family="system-ui,sans-serif">L z=${Math.round(light.z)}</text>`,
       `    </g>`,
       `  </g>`
     );
@@ -214,7 +300,6 @@
     parts.push(
       `  <g id="camera" data-layer="camera" data-mode="${escapeXml(scene.camera?.mode || "ortho_top")}" />`
     );
-
     parts.push(`</svg>`);
     return parts.join("\n");
   }
@@ -259,11 +344,17 @@
       lastResult = await res.json();
       drawResult(lastResult);
       const n = (lastResult.cast_shadows || []).length;
-      statusEl.textContent = `Rendered ${lastResult.scene.shapes.length} shapes → ${n} cast shadows (ortho top).`;
+      const cam = lastResult.scene.camera?.mode || "ortho_top";
+      statusEl.textContent = `${lastResult.scene.shapes.length} shapes · ${n} cast shadows · ${cam}`;
     } catch (err) {
       console.error(err);
       statusEl.textContent = `Error: ${err.message || err}`;
     }
+  }
+
+  function scheduleRender() {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(() => render(), 120);
   }
 
   async function loadSvgFile(file) {
@@ -286,8 +377,6 @@
     const oldH = num("canvas_height") || data.height;
     const newW = data.width;
     const newH = data.height;
-    const lx = num("light_x") * (newW / oldW);
-    const ly = num("light_y") * (newH / oldH);
 
     importedSvg = {
       width: data.width,
@@ -297,8 +386,12 @@
     };
     document.getElementById("canvas_width").value = String(Math.round(newW));
     document.getElementById("canvas_height").value = String(Math.round(newH));
-    document.getElementById("light_x").value = lx.toFixed(1);
-    document.getElementById("light_y").value = ly.toFixed(1);
+    document.getElementById("light_x").value = (
+      num("light_x") * (newW / oldW)
+    ).toFixed(1);
+    document.getElementById("light_y").value = (
+      num("light_y") * (newH / oldH)
+    ).toFixed(1);
     document.getElementById("source_svg").checked = true;
     syncSceneSourceUI();
     await render();
@@ -329,25 +422,62 @@
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
-    const x = (ev.clientX - rect.left) * scaleX;
-    const y = (ev.clientY - rect.top) * scaleY;
-    document.getElementById("light_x").value = x.toFixed(1);
-    document.getElementById("light_y").value = y.toFixed(1);
+    document.getElementById("light_x").value = (
+      (ev.clientX - rect.left) * scaleX
+    ).toFixed(1);
+    document.getElementById("light_y").value = (
+      (ev.clientY - rect.top) * scaleY
+    ).toFixed(1);
     render();
   });
 
-  [
+  const displayOnly = [
     "ground_color",
     "shape_color",
     "shadow_color",
-  ].forEach((id) => {
-    document.getElementById(id).addEventListener("change", () => {
+    "shadow_opacity",
+    "show_projected_top",
+    "show_height_labels",
+    "show_light_rays",
+  ];
+  displayOnly.forEach((id) => {
+    const el = document.getElementById(id);
+    const handler = () => {
       if (lastResult) drawResult(lastResult);
-    });
+    };
+    el.addEventListener("change", handler);
+    if (id === "shadow_opacity") el.addEventListener("input", handler);
   });
 
-  document.getElementById("rotation_mode").addEventListener("change", () => {
-    syncRotationControls();
+  const recomputeIds = [
+    "canvas_width",
+    "canvas_height",
+    "cols",
+    "rows",
+    "cell_scale_pct",
+    "size_jitter",
+    "shape_seed",
+    "type_rect",
+    "type_circle",
+    "type_triangle",
+    "rect_aspect",
+    "rotation_mode",
+    "rotation_deg",
+    "circle_segments",
+    "default_height",
+    "height_jitter",
+    "light_x",
+    "light_y",
+    "light_z",
+    "camera_mode",
+  ];
+  recomputeIds.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("change", () => {
+      if (id === "rotation_mode") syncRotationControls();
+      scheduleRender();
+    });
   });
 
   document.querySelectorAll('input[name="scene_source"]').forEach((el) => {
@@ -355,7 +485,9 @@
       syncSceneSourceUI();
       if (getSceneSource() === "svg" && !importedSvg) {
         statusEl.textContent = "Choose Load SVG… to import a file.";
+        return;
       }
+      scheduleRender();
     });
   });
 

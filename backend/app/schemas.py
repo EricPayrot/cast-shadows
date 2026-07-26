@@ -88,6 +88,7 @@ class LightModel(BaseModel):
 class CastShadowModel(BaseModel):
     shape_id: str
     polygon: list[list[float]]
+    projected_top: list[list[float]] = Field(default_factory=list)
 
 
 class CameraModel(BaseModel):

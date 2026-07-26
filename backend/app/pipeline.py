@@ -23,7 +23,13 @@ def render_scene(params: RenderRequest) -> RenderResponse:
         scene = generate_grid(params)
 
     prisms = extrude_shapes(scene.shapes, ground_z=scene.ground_z)
-    shadows = cast_shadows(prisms, scene.light, ground_z=scene.ground_z)
+    shadows = cast_shadows(
+        prisms,
+        scene.light,
+        ground_z=scene.ground_z,
+        canvas_width=scene.width,
+        canvas_height=scene.height,
+    )
 
     return RenderResponse(
         scene=SceneModel(
@@ -51,6 +57,7 @@ def render_scene(params: RenderRequest) -> RenderResponse:
             CastShadowModel(
                 shape_id=sh.shape_id,
                 polygon=[[x, y] for x, y in sh.polygon],
+                projected_top=[[x, y] for x, y in sh.projected_top],
             )
             for sh in shadows
         ],

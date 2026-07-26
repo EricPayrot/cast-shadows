@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .extrude import Point3, Prism
-from .geometry import Point, Polygon, convex_hull, polygon_area
+from .geometry import (
+    Point,
+    Polygon,
+    clip_polygon_to_polygon,
+    convex_hull,
+    polygon_area,
+)
 from .scene import Light3D
 
 
@@ -13,6 +19,8 @@ from .scene import Light3D
 class CastShadow:
     shape_id: str
     polygon: Polygon
+    # Top-face projection before hull-with-footprint (useful for debug overlays)
+    projected_top: Polygon = field(default_factory=list)
 
 
 def project_point_to_ground(
@@ -23,20 +31,38 @@ def project_point_to_ground(
 ) -> Point | None:
     """Project a 3D point through the light onto the ground plane.
 
-    Ray: light → point → ground. Returns None if the ray never hits the plane
-    in the forward direction (e.g. light at or below the point).
+    Ray parametrization: light + t * (point - light), solve for z = ground_z.
+    Requires the hit to lie beyond the light (t > 0) and typically beyond the
+    point (t >= 1) when the light is above the scene.
     """
     lx, ly, lz = light.as_tuple
     px, py, pz = point
     denom = pz - lz
     if abs(denom) < 1e-12:
         return None
-    # lz + t*(pz - lz) = ground_z  →  t = (ground_z - lz) / (pz - lz)
     t = (ground_z - lz) / denom
     if t < 1e-9:
-        # Intersection is behind the light or at the light
         return None
     return (lx + t * (px - lx), ly + t * (py - ly))
+
+
+def project_polygon_to_ground(
+    polygon: Polygon,
+    z: float,
+    light: Light3D,
+    *,
+    ground_z: float = 0.0,
+) -> Polygon:
+    out: list[Point] = []
+    for x, y in polygon:
+        hit = project_point_to_ground((x, y, z), light, ground_z=ground_z)
+        if hit is not None:
+            out.append(hit)
+    return out
+
+
+def canvas_rect(width: float, height: float) -> Polygon:
+    return [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)]
 
 
 def cast_prism_shadow(
@@ -44,29 +70,43 @@ def cast_prism_shadow(
     light: Light3D,
     *,
     ground_z: float = 0.0,
+    clip_rect: Polygon | None = None,
 ) -> CastShadow | None:
     """Hard cast shadow of a vertical prism onto the ground.
 
-    Uses the convex hull of the footprint and the projected top face.
-    Orthographic top view later draws this polygon in XY.
+    Shadow = convex hull of (footprint ∪ projected top face).
+    Orthographic top view draws this polygon in XY.
     """
     if light.z <= ground_z + 1e-9:
         return None
+    if light.z <= prism.top_z + 1e-9:
+        # Light at or below the top face: no finite ground projection of the top.
+        return None
 
-    projected: list[Point] = []
-    for p3 in prism.top_vertices_3d():
-        hit = project_point_to_ground(p3, light, ground_z=ground_z)
-        if hit is not None:
-            projected.append(hit)
-
+    projected = project_polygon_to_ground(
+        prism.footprint,
+        prism.top_z,
+        light,
+        ground_z=ground_z,
+    )
     if len(projected) < 3:
         return None
 
-    # Hull of base ∪ projected top covers the umbra for a vertical prism.
     hull = convex_hull(list(prism.footprint) + projected)
     if len(hull) < 3 or polygon_area(hull) <= 1e-6:
         return None
-    return CastShadow(shape_id=prism.shape_id, polygon=hull)
+
+    if clip_rect is not None:
+        clipped = clip_polygon_to_polygon(hull, clip_rect)
+        if len(clipped) < 3 or polygon_area(clipped) <= 1e-6:
+            return None
+        hull = clipped
+
+    return CastShadow(
+        shape_id=prism.shape_id,
+        polygon=hull,
+        projected_top=projected,
+    )
 
 
 def cast_shadows(
@@ -74,10 +114,21 @@ def cast_shadows(
     light: Light3D,
     *,
     ground_z: float = 0.0,
+    canvas_width: float | None = None,
+    canvas_height: float | None = None,
 ) -> list[CastShadow]:
+    clip = None
+    if canvas_width is not None and canvas_height is not None:
+        clip = canvas_rect(canvas_width, canvas_height)
+
     out: list[CastShadow] = []
     for prism in prisms:
-        shadow = cast_prism_shadow(prism, light, ground_z=ground_z)
+        shadow = cast_prism_shadow(
+            prism,
+            light,
+            ground_z=ground_z,
+            clip_rect=clip,
+        )
         if shadow is not None:
             out.append(shadow)
     return out
